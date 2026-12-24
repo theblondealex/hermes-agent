@@ -113,6 +113,19 @@ method("display.observe", params=DisplayObserveParams, result=DisplayObserveResu
        doc="Mint a single-use ticket for /api/display/ws and the server-minted viewer id for this connection.")
 
 
+class PhoneObserveParams(ProfileParams):
+    serial: str
+
+
+class PhoneObserveResult(Result):
+    ticket: str
+    path: str
+
+
+method("phone.observe", params=PhoneObserveParams, result=PhoneObserveResult,
+       doc="Mint a read-only phone viewer ticket for the admitted device and lease generation.")
+
+
 class DisplayInstallResult(Result):
     started: bool
     command: str | None = None

@@ -404,9 +404,8 @@ def _consume_ws_ticket(ws: WebSocket, reject, socket: Optional[str] = None, *,
     if refusal is not None:
         reject(refusal)
         return "ticket_invalid", "ticket"
-    if info.get("provider") == "bot-desktop":
-        # A display ticket admits one RFB bridge on /api/display/ws (a watch-only capability handed
-        # to a screen viewer); it must not double as a login here.
+    if info.get("provider") in {"bot-desktop", "phone-stream"}:
+        # Viewer tickets never double as gateway login credentials.
         reject("display ticket presented as a gateway login")
         return "ticket_invalid", "ticket"
     # Only identity fields are carried; bookkeeping such as ``minted_at`` is not part of it.

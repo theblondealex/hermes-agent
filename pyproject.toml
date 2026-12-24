@@ -780,6 +780,8 @@ hermes_cli = [
   "data/*.json",
   "local_runtime/*.json",
   "process_supervisor.sh",
+  "phone_capture/scrcpy-server",
+  "phone_capture/LICENSE",
   "assets/**/*",
 ]
 # gateway/assets/ ships status_phrases.yaml and the Telegram BotFather

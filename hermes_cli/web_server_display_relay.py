@@ -58,7 +58,9 @@ class DisplayAdmissions:
     expiring. Kept for the ticket's whole life, not taken: a retry after a sign-out or a refused dial
     must meet the same check, and the gateway stays the one that redeems a ticket once."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, method: str = _OBSERVE, path: str = _DISPLAY_PATH) -> None:
+        self.method = method
+        self.path = path
         self._by_ticket: dict[str, Admission] = {}
         self.dialing = 0
 
@@ -99,13 +101,13 @@ class ObserveWatch:
 
     def request(self, frame: str) -> None:
         """A client -> gateway text frame."""
-        if self._api_origin is None or _OBSERVE not in frame:
+        if self._api_origin is None or self._admissions.method not in frame:
             return  # the cheap test first: most frames are not display requests
         try:
             message = json.loads(frame)
         except ValueError:
             return
-        if not isinstance(message, dict) or message.get("method") != _OBSERVE:
+        if not isinstance(message, dict) or message.get("method") != self._admissions.method:
             return
         if (rpc_id := _rpc_id(message.get("id"))) is None:
             return  # a notification gets no answer
@@ -128,19 +130,21 @@ class ObserveWatch:
             return
         del self._pending[rpc_id]
         result = message.get("result")
-        if not isinstance(result, dict) or result.get("path") != _DISPLAY_PATH:
+        if not isinstance(result, dict) or result.get("path") != self._admissions.path:
             return
         if isinstance(ticket := result.get("ticket"), str) and ticket:
             self._admissions.add(ticket, self._api_origin, self._admitted)
 
 
-def display_ws_url(api_origin: str, ticket: str) -> str:
+def display_ws_url(api_origin: str, ticket: str, *, phone: bool = False) -> str:
     """The gateway's ``/api/display/ws`` carrying ``ticket`` as its only query parameter."""
     origin = api_origin.replace("https:", "wss:", 1).replace("http:", "ws:", 1)
-    return f"{origin}{_DISPLAY_PATH}?{urllib.parse.urlencode({'display_ticket': ticket})}"
+    path = "/api/phone/ws" if phone else _DISPLAY_PATH
+    param = "phone_ticket" if phone else "display_ticket"
+    return f"{origin}{path}?{urllib.parse.urlencode({param: ticket})}"
 
 
-async def dial_display(api_origin: str, ticket: str):
+async def dial_display(api_origin: str, ticket: str, *, phone: bool = False):
     """Open ``/api/display/ws`` with ``ticket`` on the gateway at ``api_origin``, the one that minted it.
     No credential of this process rides along: the gateway admits the viewer on its ticket."""
     from websockets.asyncio.client import connect
@@ -151,17 +155,20 @@ async def dial_display(api_origin: str, ticket: str):
         # Xvnc's updates reach the gateway's bridge in 64 KiB reads; no frame limit beyond the gateway's own.
         # No keepalive ping on this loopback hop (#164247): a gateway event loop held past one ping
         # cycle must not drop the viewer; a dead local gateway still ends TCP with FIN/RST.
-        return await connect(display_ws_url(api_origin, ticket), open_timeout=10, proxy=None,
-                             max_size=None, compression=None, ping_interval=None, ping_timeout=None)
+        return await connect(display_ws_url(api_origin, ticket, phone=phone), open_timeout=10, proxy=None,
+                             max_size=8 * 1024 * 1024 + 28 if phone else None,
+                             max_queue=1 if phone else 16, compression=None, ping_interval=None, ping_timeout=None)
     except (OSError, TimeoutError, ValueError) as exc:
-        raise GatewayUnavailable("dial_failed", type(exc).__name__) from exc
+        raise GatewayUnavailable("dial_failed", type(exc).__name__) from None
     except Exception as exc:  # health: allow BLE001 -- websockets handshake refusals have no common base
-        raise GatewayUnavailable("dial_refused", type(exc).__name__) from exc
+        raise GatewayUnavailable("dial_refused", type(exc).__name__) from None
 
 
 async def _budgeted_dial(admissions: DisplayAdmissions, api_origin: str, ticket: str):
     """The dial inside the in-flight budget, released only when this task itself has ended."""
     try:
+        if admissions.path == "/api/phone/ws":
+            return await dial_display(api_origin, ticket, phone=True)
         return await dial_display(api_origin, ticket)
     finally:
         admissions.dialing -= 1
@@ -175,13 +182,13 @@ async def _settle(task: asyncio.Task) -> None:
             _abort(upstream)
 
 
-async def relay_display(relay: Any, ws: Any, ticket: str) -> None:
+async def relay_display(relay: Any, ws: Any, ticket: str, *, phone: bool = False) -> None:
     """Pipe the accepted viewer socket ``ws`` to the gateway that minted ``ticket``."""
     from hermes_cli.browser_credential import is_current
     from hermes_cli.web_server_session_relay import GatewayUnavailable, _reason_text
     from hermes_cli.web_session_sockets import track
 
-    admissions: DisplayAdmissions = relay.display_admissions
+    admissions: DisplayAdmissions = relay.phone_admissions if phone else relay.display_admissions
     if (admission := admissions.get(ticket)) is None:
         # Not an answer a relayed ``/api/ws`` received, or older than its ticket: nothing is dialed.
         await ws.close(code=_CLOSE_BAD_TICKET, reason="display ticket missing, expired or used")
@@ -209,6 +216,10 @@ async def relay_display(relay: Any, ws: Any, ticket: str) -> None:
             if message["type"] == "websocket.disconnect":
                 await _settle(dial)
                 return
+            if phone:
+                await _settle(dial)
+                await ws.close(code=1003, reason="read-only")
+                return
             early.append(message)
             reader = asyncio.create_task(ws.receive()) if len(early) < 16 else None
         upstream = dial.result()
@@ -231,7 +242,7 @@ async def relay_display(relay: Any, ws: Any, ticket: str) -> None:
                 await ws.close(code=_CLOSE_BAD_TICKET, reason="Signed out")
                 return
             track(ws, admitted)  # closes the viewer at once if a sign-out lands from here on
-        await _pipe(ws, upstream, early, reader)
+        await _pipe(ws, upstream, early, reader, phone=phone)
     except asyncio.CancelledError:
         _abort(upstream)  # this process is going away, not the viewer: the human keeps the lease
         raise
@@ -242,7 +253,7 @@ async def relay_display(relay: Any, ws: Any, ticket: str) -> None:
             await asyncio.shield(upstream.close())
 
 
-async def _pipe(ws: Any, upstream: Any, early: list[dict] | None = None, reader: asyncio.Task | None = None) -> None:
+async def _pipe(ws: Any, upstream: Any, early: list[dict] | None = None, reader: asyncio.Task | None = None, *, phone: bool = False) -> None:
     """Frames both ways as they are; the end that closes first passes its code to the other. A viewer
     that drops (1006) drops the gateway leg too, so the gateway's bridge keeps the human's lease the
     way a dropped direct viewer does; a clean close (1000/1001) hands control back, even when it lands
@@ -266,6 +277,8 @@ async def _pipe(ws: Any, upstream: Any, early: list[dict] | None = None, reader:
                 msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 return "client", int(msg.get("code") or 1006), str(msg.get("reason") or "")
+            if phone and msg["type"] == "websocket.receive":
+                return "phone_input", 1003, "read-only"
             data = msg.get("bytes")
             if data is None:
                 data = msg.get("text")
@@ -280,6 +293,8 @@ async def _pipe(ws: Any, upstream: Any, early: list[dict] | None = None, reader:
         with contextlib.suppress(ConnectionClosed):
             async for data in upstream:  # not read again until the viewer took the last frame
                 try:
+                    if phone and (not isinstance(data, bytes) or not 0 < len(data) <= 8 * 1024 * 1024 + 28):
+                        return "relay", 1003, "invalid phone frame"
                     await (ws.send_text(data) if isinstance(data, str) else ws.send_bytes(data))
                 except Exception as exc:  # health: allow BLE001 -- the viewer leg broke, not the gateway's
                     return "relay", 1011, type(exc).__name__
@@ -319,7 +334,7 @@ async def _pipe(ws: Any, upstream: Any, early: list[dict] | None = None, reader:
         except Exception:  # health: allow BLE001 -- a code the client library refuses to send is a drop
             _abort(upstream)
         return
-    if side == "relay":
+    if side in {"relay", "phone_input"}:
         _abort(upstream)  # the viewer leg broke (a send to a dropped viewer): not a clean close either
     sendable = code if code not in _UNSENDABLE else CLOSE_GATEWAY_LOST
     with contextlib.suppress(Exception):

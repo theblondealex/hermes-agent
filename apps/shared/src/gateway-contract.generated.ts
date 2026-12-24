@@ -1566,6 +1566,14 @@ export interface DisplayObserveResult {
   path: string
   viewer_id: string
 }
+export interface PhoneObserveParams {
+  profile?: string | null
+  serial: string
+}
+export interface PhoneObserveResult {
+  ticket: string
+  path: string
+}
 export interface DisplaySwitchSandboxImageParams {
   profile?: string | null
   approve?: boolean
@@ -7190,6 +7198,8 @@ export interface RpcMethods {
   'pet.select': { params: PetSlugParams; result: PetSlugResult }
   /** Idle-frame PNG data URI for the picker (desktop CSP breaks CDN <img>). */
   'pet.thumb': { params: PetThumbParams; result: PetThumbResult }
+  /** Mint a read-only phone viewer ticket for the admitted device and lease generation. */
+  'phone.observe': { params: PhoneObserveParams; result: PhoneObserveResult }
   /** Cheapest liveness probe; answered on the WS reader thread even while every agent is mid-turn. */
   ping: { params: PingParams; result: PingResult }
   /** One curated plugin-catalog entry by name, from the backend's live catalog (cached, with the in-tree fallback and kill list); backs hermes://plugin/install?catalog= deep links. */
@@ -7593,6 +7603,7 @@ export const RPC_METHODS = [
   'pet.scale',
   'pet.select',
   'pet.thumb',
+  'phone.observe',
   'ping',
   'plugins.catalog.lookup',
   'plugins.list',

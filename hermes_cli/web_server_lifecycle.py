@@ -594,6 +594,18 @@ def _dashboard_forwarded_allow_ips(dashboard_config: dict[str, Any]) -> list[str
     return trusted
 
 
+class _TicketLogFilter(logging.Filter):
+    """Scrub request targets before uvicorn's websocket and access formatters see them."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        from hermes_cli.debug_redaction import _redact_url_params
+        if isinstance(record.msg, str):
+            record.msg = _redact_url_params(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(_redact_url_params(arg) if isinstance(arg, str) else arg for arg in record.args)
+        return True
+
+
 def _uvicorn_console_logging() -> None:
     """uvicorn's default console logging, without its ``dictConfig``.
 
@@ -605,6 +617,11 @@ def _uvicorn_console_logging() -> None:
     """
     from uvicorn.config import LOGGING_CONFIG
     from uvicorn.logging import AccessFormatter, DefaultFormatter
+
+    for name in ("uvicorn.error", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, _TicketLogFilter) for f in logger.filters):
+            logger.addFilter(_TicketLogFilter())
 
     formats = LOGGING_CONFIG["formatters"]
     for name, stream, formatter_cls, fmt in (

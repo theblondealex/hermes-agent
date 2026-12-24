@@ -58,7 +58,7 @@ REDACT_WALK_DEPTH_MARKER = "[redacted: nesting limit]"
 # Ported from nearai/ironclaw#2529 — catches tokens whose values don't match any known vendor prefix regex
 # (e.g. opaque tokens, short OAuth codes).
 _SENSITIVE_QUERY_PARAMS = frozenset({
-    "access_token", "refresh_token", "id_token", "token", "api_key", "apikey",
+    "access_token", "refresh_token", "id_token", "token", "api_key", "apikey", "phone_ticket",
     "client_secret", "password", "auth", "jwt", "session", "secret", "key",
     "code", "signature", "x-amz-signature",
     "x-goog-signature", "sig",  # GCS V4 signed URLs, Azure SAS tokens

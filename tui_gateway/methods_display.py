@@ -173,6 +173,35 @@ def _(rid, params: dict) -> dict:
         return _err(rid, _DISPLAY_ERR, str(e))
 
 
+@method("phone.observe")
+@_profile_scoped
+def _(rid, params: dict) -> dict:
+    """Mint only after the server-side source admits this profile/device/lease."""
+    from hermes_constants import get_hermes_home
+    from hermes_cli import phone_stream
+    from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
+    from hermes_cli.web_session_sockets import admission_of
+    profile = str(get_hermes_home())
+    serial = params.get("serial")
+    try:
+        phone_stream.require_owner(current_transport())
+        if not isinstance(serial, str) or not serial:
+            raise ValueError("serial required")
+        # The experimental capture/relay integration is not production-ready.
+        if not phone_stream.TRUSTED_PROFILE_ADMISSION:
+            raise PermissionError("phone admission unavailable")
+        generation = phone_stream.admit(profile, serial)
+        if type(generation) is not int or generation < 0:
+            raise ValueError("invalid lease generation")
+        extra = {"hermes_home": profile, "serial": serial, "generation": generation}
+        if (admitted := admission_of(getattr(current_transport(), "ws", None))) is not None:
+            extra["admitted_with"] = admitted
+        ticket = mint_ticket(user_id="phone-viewer", provider="phone-stream", extra=extra)
+        return _ok(rid, {"ticket": ticket, "path": "/api/phone/ws"})
+    except Exception:
+        return _err(rid, 5300, "phone streaming source unavailable")
+
+
 @method("display.switchSandboxImage")
 @_profile_scoped
 def _(rid, params: dict) -> dict:

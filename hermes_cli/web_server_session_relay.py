@@ -421,6 +421,7 @@ class SessionRelay:
         from hermes_cli.web_server_display_relay import DisplayAdmissions
         #: Each display ticket a relayed ``/api/ws`` received: its gateway and browser credential.
         self.display_admissions = DisplayAdmissions()
+        self.phone_admissions = DisplayAdmissions(method="phone.observe", path="/api/phone/ws")
 
     def snapshot(self) -> dict[str, Any]:
         """For ``/api/status``: bounded codes only; the detail (paths, remedies) stays in the log."""
@@ -585,7 +586,18 @@ class SessionRelay:
         (gateway, early, reader), dialed = dialed, None
         if is_launch:
             self._note(None)
-        watch = self.display_admissions.watch(getattr(gateway, "hermes_api_origin", None), admitted)
+        watches = [entries.watch(getattr(gateway, "hermes_api_origin", None), admitted)
+                   for entries in (self.display_admissions, self.phone_admissions)]
+        class Watch:
+            def request(self, frame):
+                for entry in watches:
+                    entry.request(frame)
+
+            def reply(self, frame):
+                for entry in watches:
+                    entry.reply(frame)
+
+        watch = Watch()
         try:
             # The pipe owns the early frames and the pending read from here: an upload forwarded from
             # either is not held for the life of the socket.

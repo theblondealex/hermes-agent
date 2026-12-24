@@ -2563,6 +2563,24 @@
       }
     },
     {
+      "name": "phone.observe",
+      "summary": "Mint a read-only phone viewer ticket for the admitted device and lease generation.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/PhoneObserveParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PhoneObserveResult"
+        }
+      }
+    },
+    {
       "name": "ping",
       "summary": "Cheapest liveness probe; answered on the WS reader thread even while every agent is mid-turn.",
       "params": [
@@ -30542,6 +30560,51 @@
           "slug"
         ],
         "title": "PetThumbResult",
+        "type": "object"
+      },
+      "PhoneObserveParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          }
+        },
+        "required": [
+          "serial"
+        ],
+        "title": "PhoneObserveParams",
+        "type": "object"
+      },
+      "PhoneObserveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "path"
+        ],
+        "title": "PhoneObserveResult",
         "type": "object"
       },
       "PingParams": {

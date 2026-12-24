@@ -116,6 +116,79 @@ def _signed_out(ws: WebSocket, info: dict) -> bool:
     return False
 
 
+@router.websocket("/api/phone/ws")
+async def phone_ws(ws: WebSocket) -> None:
+    """Read-only phone frames, authorized only by a phone.observe ticket."""
+    from hermes_cli.dashboard_auth.ws_tickets import TicketInvalid, consume_ticket
+    from hermes_cli import phone_stream
+    if not _ws_request_is_allowed(ws):
+        await ws.close(code=4403)
+        return
+    await ws.accept()
+    # Until owner grants are authenticated and shared with the gateway, even a
+    # locally minted or relayed ticket must not activate the capture path.
+    if not phone_stream.TRUSTED_PROFILE_ADMISSION:
+        await ws.close(code=4401, reason="phone admission unavailable")
+        return
+    if set(ws.query_params.keys()) != {"phone_ticket"} or len(ws.query_params.getlist("phone_ticket")) != 1:
+        await ws.close(code=4401)
+        return
+    ticket = ws.query_params["phone_ticket"]
+    try:
+        info = consume_ticket(ticket)
+    except TicketInvalid:
+        relay = getattr(ws.app.state, "session_relay", None)
+        if relay is not None:
+            from hermes_cli.web_server_display_relay import relay_display
+            await relay_display(relay, ws, ticket, phone=True)
+            return
+        await ws.close(code=4401)
+        return
+    if (info.get("provider") != "phone-stream" or not isinstance(info.get("hermes_home"), str)
+            or not isinstance(info.get("serial"), str) or type(info.get("generation")) is not int):
+        await ws.close(code=4401)
+        return
+    if _signed_out(ws, info):
+        await ws.close(code=4401, reason="Signed out")
+        return
+
+    async def send_frames():
+        from contextlib import aclosing
+        async with aclosing(phone_stream.packets(info["hermes_home"], info["serial"], info["generation"])) as packets:
+            async for frame in packets:
+                if not isinstance(frame, bytes) or not 0 < len(frame) <= 8 * 1024 * 1024 + 28:
+                    raise ValueError("invalid frame")
+                # A takeover can still race the gap before or during send.
+                await phone_stream.revalidate_generation(info["hermes_home"], info["serial"], info["generation"])
+                await asyncio.wait_for(ws.send_bytes(frame), timeout=5)
+
+    async def reject_input():
+        message = await ws.receive()
+        return message["type"] == "websocket.receive"
+
+    input_task = asyncio.create_task(reject_input())
+    tasks = {asyncio.create_task(send_frames()), input_task}
+    input_received = False
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            result = task.result()
+            if task is input_task:
+                input_received = result
+    except Exception:
+        try:
+            await ws.close(code=4000, reason="phone source unavailable")
+        except RuntimeError:
+            pass
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if input_received:
+            await ws.close(code=1003, reason="read-only")
+
+
 async def _open_rfb(profile_home: Path):
     """``(reader, writer, relay)`` for THIS profile's Xvnc. Gateway-hosted screen: its unix socket. Screen inside
     the terminal backend: a ``docker exec`` / ``ssh`` relay whose stdio IS the RFB stream (``relay`` is that

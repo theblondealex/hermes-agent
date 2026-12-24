@@ -9,6 +9,12 @@
 # has. Hermes manages it: do not copy it into another config.
 _config_version: 59
 
+# Experimental host-owner policy; RPC admission is independently disabled.
+# Read only from the default Hermes root, never a client-selected profile.
+phone_stream:
+  enabled: false
+  serial: ""
+
 # =============================================================================
 # Database Configuration
 # =============================================================================

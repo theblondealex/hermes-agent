@@ -272,8 +272,8 @@ def redeem_plugin_ws_ticket(ws, plugin_name: str, *, auth_required: bool) -> tup
     refusal = ticket_refusal(info, PLUGIN_SOCKET, auth_required=auth_required)
     if refusal is not None:
         return _reject(refusal)
-    if info.get("provider") == "bot-desktop":
-        return _reject("display ticket presented as a plugin socket")
+    if info.get("provider") in {"bot-desktop", "phone-stream"}:
+        return _reject("viewer ticket presented as a plugin socket")
     if info.get("plugin") != plugin_name:
         return _reject(f"plugin ticket for {info.get('plugin')!r} presented to {plugin_name!r}",
                        close_reason="auth: plugin_scope_mismatch")
